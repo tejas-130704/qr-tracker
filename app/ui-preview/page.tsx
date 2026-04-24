@@ -7,35 +7,48 @@ export default function UIPreview() {
   const [count, setCount] = useState<number>(0);
   const [displayCount, setDisplayCount] = useState<number>(0);
   const [isFirstVisit, setIsFirstVisit] = useState(false);
+  const [redirectUrl, setRedirectUrl] = useState<string>('/');
   const videoRef = useRef<HTMLVideoElement>(null);
-
-  // Mock fetch function to simulate getting count from backend
-  const fetchDeviceCount = async () => {
-    // Simulate network delay (e.g., 1.5 seconds)
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    return 1337; // Mock base count from backend
-  };
 
   useEffect(() => {
     const initializePage = async () => {
       const startTime = Date.now();
       
       try {
-        const baseCount = await fetchDeviceCount();
-        
-        // Check localStorage
-        const hasVisited = localStorage.getItem('anime_page_visited');
-        
-        if (!hasVisited) {
-          setIsFirstVisit(true);
-          setCount(baseCount + 1); // Increment by +1 for new unique device
-          localStorage.setItem('anime_page_visited', 'true');
-        } else {
-          setIsFirstVisit(false);
-          setCount(baseCount); // No increment if already visited
+        // 1. Extract qr_id
+        const params = new URLSearchParams(window.location.search);
+        const qrId = params.get('qr_id') || 'test-qr-001';
+
+        // 2. Get or create device_id
+        let deviceId = localStorage.getItem('device_id');
+        if (!deviceId) {
+          deviceId = crypto.randomUUID();
+          localStorage.setItem('device_id', deviceId);
         }
+
+        // 3. Fetch from API
+        const response = await fetch('/api/scan', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            qr_id: qrId,
+            device_id: deviceId
+          })
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          setCount(data.total_count);
+          setIsFirstVisit(data.isNewDevice);
+          setRedirectUrl(data.redirectUrl);
+        } else {
+          console.error("Failed to fetch count:", await response.text());
+        }
+
       } catch (error) {
-        console.error("Failed to fetch count:", error);
+        console.error("Error during initialization:", error);
       } finally {
         // Ensure the loader shows for at least 3.5 seconds so the video animation is visible
         const elapsed = Date.now() - startTime;
@@ -52,35 +65,51 @@ export default function UIPreview() {
   }, []);
 
   // Handle count animation once loading is finished
+  const [animatePop, setAnimatePop] = useState(false);
+
   useEffect(() => {
     if (!isLoading) {
       if (isFirstVisit) {
-        // Animate the number smoothly increasing
-        const duration = 2000; // 2 seconds animation
-        const start = performance.now();
+        // Animate counter from (total_count - 1) to total_count
+        const prevCount = Math.max(0, count - 1);
+        setDisplayCount(prevCount);
         
-        const animate = (currentTime: number) => {
-          const elapsed = currentTime - start;
-          const progress = Math.min(elapsed / duration, 1);
+        // Wait 1.2 seconds so the user registers the previous number
+        // Then flip to the new number with a quick "pop" animation
+        const flipTimer = setTimeout(() => {
+          setDisplayCount(count);
+          setAnimatePop(true);
           
-          // easeOutExpo easing function for a smooth slow-down at the end
-          const easeProgress = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
-          
-          setDisplayCount(Math.floor(easeProgress * count));
-          
-          if (progress < 1) {
-            requestAnimationFrame(animate);
-          } else {
-            setDisplayCount(count);
+          // Remove the pop scale after it finishes
+          setTimeout(() => setAnimatePop(false), 300);
+        }, 1200);
+
+        // Handle redirection after the UI has been shown
+        const redirectTimeout = setTimeout(() => {
+          if (redirectUrl && redirectUrl !== '/') {
+            window.location.href = redirectUrl;
           }
+        }, 3500);
+
+        return () => {
+          clearTimeout(flipTimer);
+          clearTimeout(redirectTimeout);
         };
-        requestAnimationFrame(animate);
       } else {
         // Already visited: Show the same count immediately without increment/animation
         setDisplayCount(count);
+
+        // Handle redirection
+        const redirectTimeout = setTimeout(() => {
+          if (redirectUrl && redirectUrl !== '/') {
+            window.location.href = redirectUrl;
+          }
+        }, 3500);
+
+        return () => clearTimeout(redirectTimeout);
       }
     }
-  }, [isLoading, isFirstVisit, count]);
+  }, [isLoading, isFirstVisit, count, redirectUrl]);
 
   useEffect(() => {
     // Ensure video plays even if autoplay is blocked by browser policies
@@ -139,7 +168,7 @@ export default function UIPreview() {
         <div className="py-10 bg-black/40 rounded-2xl border border-white/5 shadow-inner">
           <div className="flex flex-col items-center justify-center gap-2">
             <div 
-              className="text-8xl font-black text-transparent bg-clip-text bg-gradient-to-r from-accent to-purple-400 drop-shadow-lg transition-all duration-1000 ease-in-out transform"
+              className={`text-8xl font-black text-transparent bg-clip-text bg-gradient-to-r from-accent to-purple-400 drop-shadow-lg transition-transform duration-300 ease-out ${animatePop ? 'scale-125' : 'scale-100'}`}
               style={{ fontVariantNumeric: 'tabular-nums' }}
             >
               {displayCount.toLocaleString()}
@@ -154,10 +183,11 @@ export default function UIPreview() {
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
             </svg>
-            Redirecting to Instagram...
+            Redirecting...
           </div>
         </div>
       </div>
     </div>
   );
 }
+
