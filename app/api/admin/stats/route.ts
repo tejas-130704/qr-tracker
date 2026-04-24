@@ -4,6 +4,8 @@ import QRCode from '@/lib/models/QRCode';
 import Scan from '@/lib/models/Scan';
 import { protect, authorize } from '@/lib/auth';
 
+import QRScanStats from '@/lib/models/QRScanStats';
+
 export async function GET(req: NextRequest) {
   try {
     const authResult = protect(req);
@@ -16,28 +18,36 @@ export async function GET(req: NextRequest) {
 
     const totalQRCodes = await QRCode.countDocuments();
 
-    const scanStats = await Scan.aggregate([
+    const scanStats = await QRScanStats.aggregate([
       {
         $group: {
           _id: null,
-          totalScans: { $sum: 1 },
+          totalScans: { $sum: '$total_count' },
         },
       },
     ]);
 
     const totalScans = scanStats[0]?.totalScans || 0;
 
-    const topQRs = await QRCode.find()
-      .sort({ totalScans: -1, createdAt: -1 })
+    const topQRsData = await QRScanStats.find()
+      .sort({ total_count: -1, createdAt: -1 })
       .limit(10)
-      .select('shortId totalScans')
       .lean();
 
-    const recentScans = await Scan.find()
-      .sort({ timestamp: -1 })
+    const topQRs = topQRsData.map(stat => ({
+      shortId: stat.qr_id,
+      totalScans: stat.total_count
+    }));
+
+    const recentScansData = await QRScanStats.find({ total_count: { $gt: 0 } })
+      .sort({ updatedAt: -1 })
       .limit(20)
-      .select('shortId timestamp')
       .lean();
+
+    const recentScans = recentScansData.map(stat => ({
+      shortId: stat.qr_id,
+      timestamp: stat.updatedAt
+    }));
 
     return NextResponse.json({
       success: true,

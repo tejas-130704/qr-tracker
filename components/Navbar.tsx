@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useMemo } from 'react'
 import { usePathname, useRouter } from 'next/navigation';
@@ -17,7 +17,7 @@ export default function Navbar() {
 
   const handleLogout = () => {
     localStorage.removeItem('token')
-    router.push('/login')
+    router.push('/hokage')
   }
 
   return (

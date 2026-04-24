@@ -4,6 +4,8 @@ import QRCode from '@/lib/models/QRCode';
 import Scan from '@/lib/models/Scan';
 import { protect } from '@/lib/auth';
 
+import QRScanStats from '@/lib/models/QRScanStats';
+
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const authResult = protect(req);
@@ -18,36 +20,30 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ success: false, message: 'QR Code not found' }, { status: 404 });
     }
 
-    const analytics = await Scan.aggregate([
-      { $match: { qrId: qrCode._id } },
-      {
-        $group: {
-          _id: {
-            date: { $dateToString: { format: '%Y-%m-%d', date: '$timestamp' } },
-            visitorId: '$visitorId'
-          },
-          scans: { $sum: 1 },
-        },
-      },
-      {
-        $group: {
-          _id: '$_id.date',
-          totalScans: { $sum: '$scans' },
-          uniqueScans: { $sum: 1 }
-        }
-      },
-      { $sort: { _id: 1 } },
-      {
-        $project: {
-          date: '$_id',
-          scans: '$totalScans',
-          uniqueScans: 1,
-          _id: 0,
-        },
-      },
-    ]);
+    const stats = await QRScanStats.findOne({ qr_id: qrCode.shortId });
+    const count = stats ? stats.total_count : 0;
 
-    return NextResponse.json({ success: true, data: { ...qrCode.toObject(), analytics } });
+    // Synthesize a single data point for the chart using the QR's creation date or stats update date
+    // This ensures the AreaChart in the dashboard doesn't crash while adapting to the new counter-only schema
+    const dateStr = (stats ? stats.updatedAt : qrCode.createdAt).toISOString().split('T')[0];
+    
+    const analytics = [
+      {
+        date: dateStr,
+        scans: count,
+        uniqueScans: count
+      }
+    ];
+
+    const qrData = {
+      ...qrCode.toObject(),
+      totalScans: count,
+      uniqueScans: count,
+      scans: count,
+      analytics
+    };
+
+    return NextResponse.json({ success: true, data: qrData });
   } catch (error: any) {
     console.error(error);
     return NextResponse.json({ success: false, message: error.message || 'Internal server error' }, { status: 500 });
